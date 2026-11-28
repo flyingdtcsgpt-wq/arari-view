@@ -4,8 +4,8 @@ import sys
 
 from .formats import ARCHIVE_EXT, IMAGE_EXT
 
-MENU_KEY = "MoaView"
-MENU_TEXT = "MoaView 로 보기"
+MENU_KEY = "ArariView"
+MENU_TEXT = "ArariView 로 보기"
 
 
 def available():
@@ -19,7 +19,7 @@ def _command():
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     if not os.path.exists(pyw):
         pyw = sys.executable
-    main = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "moaview.py"))
+    main = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "arariview.py"))
     return pyw, f'"{pyw}" "{main}" "%1"'
 
 

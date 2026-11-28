@@ -31,7 +31,7 @@ RESIZE = [("원본 크기", "none"), ("긴 변", "long"), ("가로", "width"), (
 
 # ------------------------------------------------------------------ 설정 저장/불러오기
 def load_settings() -> core.Settings:
-    st = QSettings("MoaView", "MoaView")
+    st = QSettings("ArariView", "ArariView")
     s = core.Settings()
     for k, v in vars(core.Settings()).items():
         if k in ("output_dir", "crop_ratio"):
@@ -54,7 +54,7 @@ def load_settings() -> core.Settings:
 
 
 def save_settings(s: core.Settings):
-    st = QSettings("MoaView", "MoaView")
+    st = QSettings("ArariView", "ArariView")
     for k, v in vars(s).items():
         if k == "output_dir":
             continue
@@ -94,7 +94,7 @@ def convert_item(item: F.Item, s: core.Settings, full_raw=False, tmp_root=None) 
 
         if item.ext in core.SUPPORTED_EXTS:
             # 압축파일 속 일반 이미지 → 임시 파일로 꺼내 엔진에 그대로 맡김 (움짤·메타데이터 유지)
-            d = tempfile.mkdtemp(prefix="moaview_", dir=tmp_root)
+            d = tempfile.mkdtemp(prefix="arariview_", dir=tmp_root)
             try:
                 p = Path(d) / item.display
                 p.write_bytes(item.read())

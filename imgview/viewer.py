@@ -17,7 +17,7 @@ from .dialogs import BatchDialog, DupesDialog, GifDialog
 from .qtutil import Task, pil_to_qimage, qimage_to_pil
 from .thumbs import ThumbGrid
 
-APP = "MoaView"
+APP = "ArariView"
 CACHE_SIZE = 20
 PREFETCH = 4
 
@@ -473,7 +473,7 @@ HELP = """■ 넘기기
 class Viewer(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("MoaView", "MoaView")
+        self.settings = QSettings("ArariView", "ArariView")
         st = self.settings
         self.fit_mode = st.value("fit_mode", "fit")
         self.enlarge_small = st.value("enlarge_small", False, type=bool)
@@ -1434,7 +1434,7 @@ class Viewer(QMainWindow):
         from . import shell
         try:
             shell.register()
-            QMessageBox.information(self, "등록", "탐색기 우클릭 메뉴에 'MoaView 로 보기'를 추가했습니다.\n"
+            QMessageBox.information(self, "등록", "탐색기 우클릭 메뉴에 'ArariView 로 보기'를 추가했습니다.\n"
                                     "(Windows 11 은 '추가 옵션 표시' 안에 있습니다)")
         except Exception as e:
             QMessageBox.warning(self, "등록 실패", str(e))

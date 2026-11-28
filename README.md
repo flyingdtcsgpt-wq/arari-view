@@ -1,4 +1,4 @@
-# MoaView — 이미지·RAW·만화 뷰어
+# ArariView — 이미지·RAW·만화 뷰어
 
 반디뷰처럼 빠르게 넘겨 보는 이미지 뷰어. Windows / macOS.
 
@@ -30,25 +30,25 @@ RAW는 파일 안의 미리보기 JPEG을 바로 띄워서 JPG만큼 빠릅니�
   스캔 PDF 에 글자 인식층 넣기(검색·복사 가능), 실행 취소
 - **이미지들로 PDF 만들기**(`Ctrl+Shift+P`): 이미지 크기 그대로 또는 A4 맞춤
 - 글꼴 포함: 프리텐다드(화면 글꼴), 본고딕·본명조, 나눔고딕·나눔명조·나눔스퀘어 네오 (모두 OFL)
-- 탐색기 우클릭 메뉴 "MoaView 로 보기", macOS Finder "다음으로 열기"
+- 탐색기 우클릭 메뉴 "ArariView 로 보기", macOS Finder "다음으로 열기"
 - 모든 단축키: `F1`, 전체 메뉴: 우클릭
 
 ## 설치
-**Windows**: `MoaView-Setup.exe` 실행 → 설치 중 "탐색기 우클릭 메뉴" 체크
-**macOS**: `MoaView-mac-*.dmg` 열고 Applications로 끌기. 처음 실행 때 "확인되지 않은 개발자" 경고가 나오면 앱을 **우클릭 → 열기**.
+**Windows**: `ArariView-Setup.exe` 실행 → 설치 중 "탐색기 우클릭 메뉴" 체크
+**macOS**: `ArariView-mac-*.dmg` 열고 Applications로 끌기. 처음 실행 때 "확인되지 않은 개발자" 경고가 나오면 앱을 **우클릭 → 열기**.
 
 ### 직접 빌드
 - Windows: Python 3.11+ 설치 후 `build_windows.bat` (Inno Setup 6이 있으면 설치 파일까지)
-- macOS: `./build_mac.sh` → `dist/MoaView.dmg`
+- macOS: `./build_mac.sh` → `dist/ArariView.dmg`
 - GitHub에 올리면 `.github/workflows/build.yml`이 Windows 설치 파일과 Mac DMG(Apple Silicon·Intel)를 자동으로 만듭니다. `v1.0.0` 태그를 푸시하면 Releases에 게시.
 
 ### 소스로 바로 실행
 ```
 pip install -r requirements.txt
-python moaview.py [파일·폴더·압축파일]
+python arariview.py [파일·폴더·압축파일]
 ```
 
 ## 라이선스
-MoaView 는 **AGPLv3** 입니다 (PDF 엔진 PyMuPDF 가 AGPLv3). 개인·회사 내부에서 쓰는 것은 자유롭고,
+ArariView 는 **AGPLv3** 입니다 (PDF 엔진 PyMuPDF 가 AGPLv3). 개인·회사 내부에서 쓰는 것은 자유롭고,
 남에게 배포할 때는 소스를 함께 공개해야 합니다. 비공개 상용판은 PyMuPDF·libimagequant 교체(또는 상용 라이선스)가 필요합니다.
 자세한 목록: `THIRD_PARTY_NOTICES.txt`

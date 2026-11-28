@@ -1,5 +1,5 @@
 # PyInstaller 설정 - Windows / macOS 공용
-#   pyinstaller moaview.spec --noconfirm
+#   pyinstaller arariview.spec --noconfirm
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
@@ -21,7 +21,7 @@ if sys.platform == "win32":
 if sys.platform == "darwin":
     hidden += ["Vision", "Foundation", "objc"]      # macOS 내장 OCR
 
-a = Analysis(["moaview.py"], pathex=["."], binaries=binaries, datas=datas,
+a = Analysis(["arariview.py"], pathex=["."], binaries=binaries, datas=datas,
              hiddenimports=hidden, excludes=excludes)
 # 불필요한 대용량 파일 제거 (PyMuPDF AI 레이아웃 모델, 개발용 헤더, Qt 번역 등)
 _DROP = ("pymupdf/layout", "pymupdf\\layout", "mupdf-devel", "Qt/translations", "Qt\\translations",
@@ -30,17 +30,17 @@ a.datas = [d for d in a.datas if not any(x in d[0] for x in _DROP)]
 a.binaries = [b for b in a.binaries if not any(x in b[0] for x in _DROP)]
 pyz = PYZ(a.pure)
 icon = "assets/icon.ico" if sys.platform == "win32" else "assets/icon.icns"
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="MoaView", console=False,
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ArariView", console=False,
           icon=icon, upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="MoaView", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="ArariView", upx=False)
 
 if sys.platform == "darwin":
     exts = sorted(e[1:] for e in IMAGE_EXT | ARCHIVE_EXT)
     app = BUNDLE(
-        coll, name="MoaView.app", icon="assets/icon.icns", bundle_identifier="app.moaview.viewer",
+        coll, name="ArariView.app", icon="assets/icon.icns", bundle_identifier="app.arariview.viewer",
         info_plist={
-            "CFBundleName": "MoaView",
-            "CFBundleDisplayName": "MoaView",
+            "CFBundleName": "ArariView",
+            "CFBundleDisplayName": "ArariView",
             "CFBundleShortVersionString": "1.0.0",
             "NSHighResolutionCapable": True,
             # Finder '다음으로 열기' 목록에 표시

@@ -1,9 +1,9 @@
-"""MoaView - 이미지 / RAW / PSD / PDF / 압축파일 뷰어
+"""ArariView - 이미지 / RAW / PSD / PDF / 압축파일 뷰어
 
 사용법:
-  python moaview.py [파일 | 폴더 | 압축파일]
-  python moaview.py --register      탐색기 우클릭 메뉴 등록 (Windows)
-  python moaview.py --unregister    우클릭 메뉴 제거
+  python arariview.py [파일 | 폴더 | 압축파일]
+  python arariview.py --register      탐색기 우클릭 메뉴 등록 (Windows)
+  python arariview.py --unregister    우클릭 메뉴 제거
 """
 import os
 import sys
@@ -44,8 +44,8 @@ def main():
         print("완료")
         return
     app = App(sys.argv)
-    app.setApplicationName("MoaView")
-    app.setOrganizationName("MoaView")
+    app.setApplicationName("ArariView")
+    app.setOrganizationName("ArariView")
     # 화면 글꼴: 프리텐다드 (앱에 포함, OFL)
     from PySide6.QtGui import QFont, QFontDatabase
     fid = QFontDatabase.addApplicationFont(resource(os.path.join("fonts", "Pretendard-Regular.otf")))

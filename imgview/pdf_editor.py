@@ -350,7 +350,7 @@ class PdfEditor(QMainWindow):
 
     # ---------------------------------------------------------- 표시
     def _update_title(self):
-        self.setWindowTitle(("● " if self.dirty else "") + f"{self.title} — PDF 편집 - MoaView")
+        self.setWindowTitle(("● " if self.dirty else "") + f"{self.title} — PDF 편집 - ArariView")
 
     def render_current(self):
         page = self.doc[self.cur]
