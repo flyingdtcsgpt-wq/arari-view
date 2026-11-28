@@ -512,6 +512,8 @@ class PdfEditor(QMainWindow):
             if not text:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 text = ocr.lines_to_text(ocr.recognize(img))
+                if ocr.LAST_NOTE:
+                    text = f"[안내] {ocr.LAST_NOTE}\n\n{text}"
         except Exception as e:
             QMessageBox.warning(self, "글자 인식", str(e))
             return

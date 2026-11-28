@@ -1522,7 +1522,10 @@ class Viewer(QMainWindow):
                 if t:
                     return t, "PDF 글자층"
             im = img.crop(region) if region else img
-            return ocr.lines_to_text(ocr.recognize(im)), ocr.engine_name() or ""
+            text = ocr.lines_to_text(ocr.recognize(im))
+            if ocr.LAST_NOTE:
+                text = f"[안내] {ocr.LAST_NOTE}\n\n{text}"
+            return text, ocr.engine_name() or ""
 
         task = Task(job)
         self._ocr_task = task

@@ -173,7 +173,7 @@ def run(report_path, extra=()):
         dr.text((40, 140), "안녕하세요 글자 인식", font=ImageFont.truetype(fp, 64), fill="black")
         text = ocr.lines_to_text(ocr.recognize(im))
         assert "Hello" in text or "ArariView" in text, repr(text)
-        return f"{name}: {text!r}"
+        return f"{name}: {text!r}" + (" / 안내: 한국어 인식 데이터 없음" if ocr.LAST_NOTE else "")
     check("글자 인식 (OS 내장)", ocr_test, critical=False)
 
     check("탐색기 메뉴 모듈", lambda: __import__("imgview.shell", fromlist=["x"]).available())

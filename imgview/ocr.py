@@ -24,6 +24,12 @@ class OcrError(RuntimeError):
     pass
 
 
+# 마지막 인식에 대한 안내 (예: 한국어 인식 데이터가 없어 영어로만 인식함)
+LAST_NOTE = ""
+WIN_KO_HELP = ("이 PC 에는 Windows 한국어 글자 인식 데이터가 없어 영어로만 인식했습니다.\n"
+               "설정 → 시간 및 언어 → 언어 및 지역 → 한국어 → 언어 옵션 → '광학 문자 인식' 설치 후 다시 해 보세요.")
+
+
 # ------------------------------------------------------------------ Windows
 def _win_available():
     if sys.platform != "win32":
@@ -42,6 +48,7 @@ def _win_recognize(img: Image.Image, lang="ko"):
     from winrt.windows.media.ocr import OcrEngine
     from winrt.windows.storage.streams import DataWriter
 
+    global LAST_NOTE
     engine = None
     for code in (lang, "ko-KR", "ko"):
         try:
@@ -52,6 +59,8 @@ def _win_recognize(img: Image.Image, lang="ko"):
             pass
     if engine is None:
         engine = OcrEngine.try_create_from_user_profile_languages()
+        if engine is not None and lang.startswith("ko"):
+            LAST_NOTE = WIN_KO_HELP
     if engine is None:
         raise OcrError("Windows 글자 인식을 사용할 수 없습니다.\n설정 → 시간 및 언어 → 언어 → 한국어 → 옵션에서 "
                        "'광학 문자 인식'을 설치하세요.")
@@ -182,6 +191,8 @@ def engine_name():
 
 
 def recognize(img: Image.Image, lang="ko") -> list[OcrLine]:
+    global LAST_NOTE
+    LAST_NOTE = ""
     # 너무 작은 글자는 인식이 안 되므로 작은 이미지는 키워서 인식
     scale = 1.0
     if max(img.size) < 1500:
