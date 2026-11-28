@@ -18,7 +18,7 @@ from .qtutil import Task, pil_to_qimage, qimage_to_pil
 from .thumbs import ThumbGrid
 
 APP = "ArariView"
-CACHE_SIZE = 20
+CACHE_BYTES = 1200 * 1024 * 1024     # 디코딩한 이미지 캐시 한도 (용량 기준)
 PREFETCH = 4
 
 FIT_MODES = [("fit", "화면에 맞춤", "0"), ("width", "폭 맞춤", "2"),
@@ -32,40 +32,77 @@ SLIDE_INTERVALS = [1, 2, 3, 5, 10, 20]
 
 @dataclass
 class Shown:
-    images: list            # QImage
+    images: list            # QImage (그리기 빠른 RGB32 / ARGB32_Premultiplied)
     durations: list | None
     pages: int
     page: int
     orig_size: tuple
     info: dict
+    exif: list | None = None
+    nbytes: int = 0
+
+
+def _fast_format(q: QImage) -> QImage:
+    """그리기 가장 빠른 형식으로 (화면 스레드에서 변환 비용이 없도록 작업 스레드에서 처리)"""
+    return q.convertToFormat(QImage.Format_ARGB32_Premultiplied if q.hasAlphaChannel() else QImage.Format_RGB32)
 
 
 # ====================================================================== 로더
 class Loader(QObject):
-    loaded = Signal(object, bool, int, object, str)   # item key, full, page, Shown|None, err
+    """우선순위 디코딩 큐
+    - 지금 보는 사진(prio 0) 먼저, 미리 읽기는 거리 순
+    - 이미 지나간(wanted() 가 False) 요청은 디코딩하지 않고 버림 → 빠르게 넘길 때 밀리지 않음"""
+    loaded = Signal(object, int, int, object, str)   # item key, level, page, Shown|None, err
 
-    def __init__(self):
+    def __init__(self, wanted=None):
         super().__init__()
-        self.pool = ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2)))
-        self.pending = set()
+        import heapq
+        import threading
+        self._heapq = heapq
+        self.q = []
+        self.cv = threading.Condition()
+        self.pending = {}           # key -> 우선순위 (-1 = 처리 중)
+        self.seq = 0
+        self.wanted = wanted
+        for _ in range(max(2, min(4, os.cpu_count() or 2))):
+            threading.Thread(target=self._run, daemon=True).start()
 
-    def request(self, item, full=False, page=0):
-        k = (item.key, full, page)
-        if k in self.pending:
-            return
-        self.pending.add(k)
+    def request(self, item, full=0, page=0, prio=1):
+        k = (item.key, int(full), page)
+        with self.cv:
+            if k in self.pending and self.pending[k] <= prio:
+                return
+            self.pending[k] = prio
+            self.seq += 1
+            self._heapq.heappush(self.q, (prio, self.seq, k, item))
+            self.cv.notify()
 
-        def job():
+    def _run(self):
+        while True:
+            with self.cv:
+                while not self.q:
+                    self.cv.wait()
+                prio, _, k, item = self._heapq.heappop(self.q)
+                if self.pending.get(k) != prio:
+                    continue            # 이미 처리 중이거나 더 높은 우선순위로 다시 들어온 요청
+                self.pending[k] = -1
+            if prio > 0 and self.wanted is not None and not self.wanted(item.key):
+                with self.cv:
+                    self.pending.pop(k, None)
+                continue
+            key, full, page = k
             try:
-                d = F.decode(item, full_raw=full, page=page)
-                s = Shown([pil_to_qimage(im) for im in d.images], d.durations if d.animated else None,
-                          d.pages, d.page, d.orig_size, d.info)
+                d = F.decode(item, full_raw=full, page=page, fast=True)
+                imgs = [_fast_format(pil_to_qimage(im)) for im in d.images]
+                exif = F.read_exif(item) if full == 0 and page == 0 else None
+                s = Shown(imgs, d.durations if d.animated else None, d.pages, d.page, d.orig_size, d.info,
+                          exif, sum(q.sizeInBytes() for q in imgs))
                 err = ""
             except Exception as e:
                 s, err = None, f"{type(e).__name__}: {e}"
-            self.pending.discard(k)
-            self.loaded.emit(item.key, full, page, s, err)
-        self.pool.submit(job)
+            with self.cv:
+                self.pending.pop(k, None)
+            self.loaded.emit(key, full, page, s, err)
 
 
 def compose_spread(a: QImage, b: QImage, rtl: bool) -> QImage:
@@ -74,7 +111,7 @@ def compose_spread(a: QImage, b: QImage, rtl: bool) -> QImage:
     a2 = a if a.height() == h else a.scaledToHeight(h, Qt.SmoothTransformation)
     b2 = b if b.height() == h else b.scaledToHeight(h, Qt.SmoothTransformation)
     left, right = (b2, a2) if rtl else (a2, b2)
-    out = QImage(left.width() + right.width(), h, QImage.Format_RGBA8888)
+    out = QImage(left.width() + right.width(), h, QImage.Format_ARGB32_Premultiplied)
     out.fill(Qt.transparent)
     p = QPainter(out)
     p.drawImage(0, 0, left)
@@ -86,6 +123,7 @@ def compose_spread(a: QImage, b: QImage, rtl: bool) -> QImage:
 # ====================================================================== 보기 영역
 class ImageView(QWidget):
     zoomChanged = Signal()
+    _scaled = Signal(object, object)     # key, QImage
 
     def __init__(self, win):
         super().__init__()
@@ -93,7 +131,6 @@ class ImageView(QWidget):
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.frames: list[QImage] = []
-        self.pixmaps: dict = {}
         self.scaled_cache: dict = {}
         self.durations = None
         self.frame = 0
@@ -111,16 +148,27 @@ class ImageView(QWidget):
         self.corner = ""
         self.show_info = True
         self.bg = "#181818"
+        self._scaler = ThreadPoolExecutor(max_workers=1)
+        self._scaling = set()
+        self._scaled.connect(self._on_scaled)
 
-    # ---------------------------------------------------------- 프레임
-    def pix(self):
-        if not self.frames:
-            return None
-        if self.frame not in self.pixmaps:
-            if len(self.pixmaps) > 300:
-                self.pixmaps.clear()
-            self.pixmaps[self.frame] = QPixmap.fromImage(self.frames[self.frame])
-        return self.pixmaps[self.frame]
+    # ---------------------------------------------------------- 고품질 축소 (작업 스레드)
+    def _request_scaled(self, key, img, tw, th):
+        if key in self._scaling:
+            return
+        self._scaling.add(key)
+
+        def job():
+            self._scaled.emit(key, img.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        self._scaler.submit(job)
+
+    def _on_scaled(self, key, img):
+        self._scaling.discard(key)
+        if key[0] == id(self.frames):
+            if len(self.scaled_cache) > 60:
+                self.scaled_cache.clear()
+            self.scaled_cache[key] = img
+            self.update()
 
     def current_qimage(self):
         return self.frames[self.frame] if self.frames else None
@@ -130,7 +178,7 @@ class ImageView(QWidget):
         same = frames is self.frames
         self.frames = frames or []
         if not same:
-            self.pixmaps, self.scaled_cache, self.frame = {}, {}, 0
+            self.scaled_cache, self.frame = {}, 0
         self.durations = durations
         if self.frames and keep_view and old_w and not self.auto:
             self.scale *= old_w / self.frames[0].width()     # 해상도가 바뀌어도 같은 크기로
@@ -287,32 +335,28 @@ class ImageView(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         self._paint_bg(p)
-        pix = self.pix()
-        if pix:
+        if self.frames:
+            img = self.frames[self.frame]
             s = self.cur_scale()
             c = QPointF(self.width() / 2, self.height() / 2) + self.offset
-            w, h = pix.width(), pix.height()
-            # 많이 축소할 때는 미리 고품질 축소본을 만들어 계단 현상 방지
+            w, h = img.width(), img.height()
+            draw_s = s
+            # 많이 축소할 때: 고품질 축소본(작업 스레드에서 만듦)이 있으면 그것을, 없으면 우선 빠르게 그림
             if s < 0.7:
                 tw, th = max(1, round(w * s)), max(1, round(h * s))
-                key = (self.frame, tw, th)
+                key = (id(self.frames), self.frame, tw, th)
                 sp = self.scaled_cache.get(key)
-                if sp is None:
-                    if len(self.scaled_cache) > 200:
-                        self.scaled_cache.clear()
-                    sp = QPixmap.fromImage(self.frames[self.frame].scaled(
-                        tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-                    self.scaled_cache[key] = sp
-                pix, w, h, draw_s = sp, tw, th, 1.0
-            else:
-                draw_s = s
+                if sp is not None:
+                    img, w, h, draw_s = sp, tw, th, 1.0
+                elif not self.durations:
+                    self._request_scaled(key, img, tw, th)
             p.setRenderHint(QPainter.SmoothPixmapTransform, s < 2.5)
             t = QTransform()
             t.translate(c.x(), c.y())
             t.rotate(self.rotation)
             t.scale(draw_s * (-1 if self.flip_h else 1), draw_s * (-1 if self.flip_v else 1))
             p.setTransform(t)
-            p.drawPixmap(QRectF(-w / 2, -h / 2, w, h), pix, QRectF(0, 0, w, h))
+            p.drawImage(QRectF(-w / 2, -h / 2, w, h), img, QRectF(0, 0, w, h))
             p.resetTransform()
         light = self.bg in ("#ffffff", "#808080", "checker")
         if self.message:
@@ -465,7 +509,9 @@ HELP = """■ 넘기기
   Ctrl+Shift+E : 지금 보이는 영역(확대·이동 상태)만 잘라 WebP 로 저장
   Ctrl+A : 움짤 만들기 (GIF / WebP / APNG)
   Ctrl+D : 중복·유사 이미지 찾기 (크기순 정렬)
-  Ctrl+C : 이미지 복사      Delete : 휴지통으로
+  Ctrl+C : 이미지 복사      Ctrl+V : 클립보드 이미지 보기      Delete : 휴지통으로 (RAW 짝 포함)
+  Ctrl+Shift+C / X : 표시한 사진 복사 / 이동 (RAW 짝 포함)      F2 : 파일 이름 일괄 변경
+  Ctrl+I : 자세한 정보 (전체 EXIF·히스토그램·촬영 위치 지도)
   Ctrl+O : 파일 열기     Ctrl+Shift+O : 폴더 열기
   우클릭 : 전체 메뉴      Esc : 전체화면 해제 / 썸네일 닫기 / 종료"""
 
@@ -488,6 +534,13 @@ class Viewer(QMainWindow):
         self.slide_loop = st.value("slide_loop", True, type=bool)
         self.recent = st.value("recent", [], type=list) or []
         self.raw_auto_hq = st.value("raw_auto_hq", True, type=bool)
+        self.pair_raw = st.value("pair_raw", True, type=bool)
+        self.resume_on = st.value("resume_on", True, type=bool)
+        import json
+        try:
+            self.resume = json.loads(st.value("resume", "{}") or "{}")
+        except Exception:
+            self.resume = {}
 
         self.setWindowTitle(APP)
         self.resize(1400, 900)
@@ -532,7 +585,8 @@ class Viewer(QMainWindow):
         self.slide = QTimer(self)
         self.slide.timeout.connect(self._slide_tick)
 
-        self.loader = Loader()
+        self._window = frozenset()
+        self.loader = Loader(self._wanted)
         self.loader.loaded.connect(self.on_loaded)
         self.view.zoomChanged.connect(self.update_status)
         self.view.message = "파일·폴더·압축파일을 끌어다 놓거나 Ctrl+O 로 여세요\n\n우클릭 : 메뉴      F1 : 단축키"
@@ -542,7 +596,7 @@ class Viewer(QMainWindow):
         st = self.settings
         for k in ("fit_mode", "enlarge_small", "keep_zoom", "wheel_navigates", "two_page", "rtl",
                   "cover_single", "sort_mode", "sort_reverse", "slide_sec", "slide_loop", "recent",
-                  "raw_auto_hq"):
+                  "raw_auto_hq", "pair_raw", "resume_on"):
             st.setValue(k, getattr(self, k))
         st.setValue("bg", self.view.bg)
         st.setValue("show_info", self.view.show_info)
@@ -564,6 +618,11 @@ class Viewer(QMainWindow):
         act("Ctrl+E", self.webp_dialog)
         act("Ctrl+T", self.ocr_current)
         act("Ctrl+P", self.pdf_edit)
+        act("Ctrl+I", self.info_dialog)
+        act("F2", self.rename_dialog)
+        act("Ctrl+Shift+C", lambda: self.copy_marked(False))
+        act("Ctrl+Shift+X", lambda: self.copy_marked(True))
+        act("Ctrl+V", self.paste_clipboard)
         act("Ctrl+Shift+P", self.images_to_pdf)
         act("Ctrl+Shift+E", self.save_visible)
         act("Ctrl+G", self.goto_dialog)
@@ -678,6 +737,9 @@ class Viewer(QMainWindow):
             add(sm, label, lambda _=False, k=key: self.set_sort(k), checked=self.sort_mode == key)
         sm.addSeparator()
         add(sm, "역순", lambda: self.set_sort(self.sort_mode, not self.sort_reverse), checked=self.sort_reverse)
+        sm.addSeparator()
+        add(sm, "RAW+JPG 짝은 하나로 보기 (지우기·복사·이동은 함께)", self.toggle_pair, checked=self.pair_raw)
+        add(sm, "압축파일·폴더를 다시 열면 보던 곳부터", self.toggle_resume, checked=self.resume_on)
 
         ssm = m.addMenu("슬라이드쇼")
         add(ssm, "시작 / 정지", self.toggle_slideshow, "S", checked=self.slide.isActive())
@@ -711,13 +773,18 @@ class Viewer(QMainWindow):
         m.addSeparator()
         add(m, "표시(★) 하기/해제", self.toggle_mark, "M")
         add(m, "표시 모두 해제", self.clear_marks, "Ctrl+Shift+M")
+        add(m, "표시한 사진 복사…" if self.marked else "이 사진 복사…", lambda: self.copy_marked(False), "Ctrl+Shift+C")
+        add(m, "표시한 사진 이동…" if self.marked else "이 사진 이동…", lambda: self.copy_marked(True), "Ctrl+Shift+X")
+        add(m, "파일 이름 일괄 변경…", self.rename_dialog, "F2")
+        add(m, "자세한 정보 (EXIF·히스토그램·위치)…", self.info_dialog, "Ctrl+I")
+        add(m, "클립보드 이미지 보기", self.paste_clipboard, "Ctrl+V")
         add(m, "이미지 복사", self.copy_current, "Ctrl+C")
         add(m, "파일 위치 열기", self.reveal)
         add(m, "휴지통으로", self.delete_current, "Del")
         add(m, "새로 고침", self.reload, "F5")
         if self.items and self.items[self.idx].ext in F.RAW_EXT:
             add(m, "RAW 원본 크기 현상 ↔ 미리보기", self.toggle_full_raw, "Z", checked=self.full_mode == 2)
-            add(m, "RAW 미리보기가 작으면 자동 고화질", self.toggle_raw_auto, checked=self.raw_auto_hq)
+            add(m, "미리보기가 작으면 자동 고화질", self.toggle_raw_auto, checked=self.raw_auto_hq)
         m.addSeparator()
         from . import shell
         if shell.available():
@@ -769,9 +836,15 @@ class Viewer(QMainWindow):
         start = len(self.items) - 1 if at_end else 0
         if not os.path.isdir(path) and F.ext_of(path) not in F.ARCHIVE_EXT:
             for i, it in enumerate(self.items):
-                if os.path.normcase(it.name) == os.path.normcase(path):
+                if os.path.normcase(it.name) == os.path.normcase(path) or \
+                        (it.pair is not None and os.path.normcase(it.pair.name) == os.path.normcase(path)):
                     start = i
                     break
+        elif not at_end and self.resume_on and self.resume.get(src.path):
+            j = self._index_of(self.resume[src.path])
+            if 0 < j < len(self.items) - 1:      # 끝까지 본 것은 처음부터
+                start = j
+                QTimer.singleShot(50, lambda: self.toast(f"이어 보기: {j + 1}/{len(self.items)}   (Home: 처음부터)", 3500))
         self.go(start)
         return True
 
@@ -780,15 +853,87 @@ class Viewer(QMainWindow):
         self.recent = self.recent[:12]
 
     def set_source(self, src, items, sort=True):
+        self._remember_pos()
         if self.source and self.source is not src:
             self.source.close()
         self.source, self.base_items = src, items
-        self.items = F.sort_items(items, self.sort_mode, self.sort_reverse) if sort else list(items)
+        self.items = self._arrange(items) if sort else list(items)
+        for it in (self.items if not sort else []):
+            it.pair = None
+        self._watch(src)
         self.cache.clear()
         self.spread_cache.clear()
         self.idx, self._edge_armed, self.span = -1, 0, 1
         if self.stack.currentWidget() is self.grid:
             self.grid.set_items(self.items, 0, self.marked)
+
+    def _arrange(self, items):
+        out = F.sort_items(items, self.sort_mode, self.sort_reverse)
+        for it in out:
+            it.pair = None
+        if self.pair_raw and isinstance(self.source, F.FolderSource):
+            out = F.pair_raw_jpg(out)
+        return out
+
+    def _index_of(self, name):
+        for i, it in enumerate(self.items):
+            if it.name == name or (it.pair is not None and it.pair.name == name):
+                return i
+        return 0
+
+    def toggle_pair(self):
+        self.pair_raw = not self.pair_raw
+        if self.items and isinstance(self.source, F.FolderSource):
+            self.set_sort(self.sort_mode)
+        self.toast("RAW+JPG 짝 묶기: " + ("켜짐" if self.pair_raw else "꺼짐"))
+
+    def toggle_resume(self):
+        self.resume_on = not self.resume_on
+        self.toast("이어 보기: " + ("켜짐" if self.resume_on else "꺼짐"))
+
+    # ------------------------------------------------------------ 이어 보기
+    def _remember_pos(self):
+        c = self.container_path()
+        if c and self.items and 0 <= self.idx < len(self.items):
+            self.resume.pop(c, None)
+            self.resume[c] = self.items[self.idx].name     # 최근 것이 뒤로
+
+    # ------------------------------------------------------------ 폴더 감시 (새 사진 자동 반영)
+    def _watch(self, src):
+        from PySide6.QtCore import QFileSystemWatcher
+        if not hasattr(self, "_watcher"):
+            self._watcher = QFileSystemWatcher(self)
+            self._watch_timer = QTimer(self, singleShot=True, interval=800)
+            self._watch_timer.timeout.connect(self._rescan)
+            self._watcher.directoryChanged.connect(lambda _: self._watch_timer.start())
+        if self._watcher.directories():
+            self._watcher.removePaths(self._watcher.directories())
+        if isinstance(src, F.FolderSource) and not src.recursive:
+            self._watcher.addPath(src.path)
+
+    def _rescan(self):
+        if not isinstance(self.source, F.FolderSource) or not self.items:
+            return
+        cur = self.items[self.idx].name
+        old = {i.name for i in self.base_items}
+        new_items = self.source.items()
+        if {i.name for i in new_items} == old:
+            return
+        added = len({i.name for i in new_items} - old)
+        self.base_items = new_items
+        self.items = self._arrange(new_items)
+        if not self.items:
+            return
+        keys = {i.key for i in self.items}
+        self.marked = {k: v for k, v in self.marked.items() if k in keys}
+        self.idx = self._index_of(cur)
+        self._update_window()
+        self.update_status()
+        self.prefetch()
+        if self.stack.currentWidget() is self.grid:
+            self.grid.set_items(self.items, self.idx, self.marked)
+        if added:
+            self.toast(f"새 사진 {added}장")
 
     def set_sort(self, mode, reverse=None):
         self.sort_mode = mode
@@ -797,9 +942,9 @@ class Viewer(QMainWindow):
         if not self.items or isinstance(self.source, F.ListSource):
             return
         cur = self.items[self.idx]
-        self.items = F.sort_items(self.base_items, self.sort_mode, self.sort_reverse)
+        self.items = self._arrange(self.base_items)
         self.idx = -1
-        self.go(self.items.index(cur))
+        self.go(self._index_of(cur.name))
         if self.stack.currentWidget() is self.grid:
             self.grid.set_items(self.items, self.idx, self.marked)
         self.toast("정렬: " + dict(SORT_MODES)[mode] + (" (역순)" if self.sort_reverse else ""))
@@ -812,7 +957,7 @@ class Viewer(QMainWindow):
         self.open_path(cur if cur and not self.source.is_archive else path)
 
     def container_path(self):
-        if not self.source or isinstance(self.source, F.ListSource):
+        if not self.source or isinstance(self.source, (F.ListSource, F.MemorySource)):
             return None
         return self.source.path
 
@@ -899,6 +1044,7 @@ class Viewer(QMainWindow):
         i = max(0, min(len(self.items) - 1, i))
         changed = i != self.idx
         self.idx = i
+        self._update_window()
         if changed:
             self.full_mode = 0
             self.page = page
@@ -931,7 +1077,7 @@ class Viewer(QMainWindow):
                     and not (self.cover_single and self.idx == 0):
                 nxt = self._shown_for(self.idx + 1)
                 if nxt is None and self.idx + 1 < len(self.items):
-                    self.loader.request(self.items[self.idx + 1])
+                    self.loader.request(self.items[self.idx + 1], 0, 0, prio=0)
                 elif nxt is not None and self._is_portrait(nxt):
                     sk = (it.key, self.items[self.idx + 1].key, self.rtl)
                     if sk not in self.spread_cache:
@@ -952,30 +1098,45 @@ class Viewer(QMainWindow):
             else:
                 self.view.set_frames([])
                 self.view.message = "불러오는 중…"
-            self.loader.request(it, self.full_mode, self.page)
+            self.loader.request(it, self.full_mode, self.page, prio=0)
         self._pending_start = start
         self.update_overlay()
         self.update_status()
 
+    def _update_window(self):
+        """미리 읽기 대상 범위 (이 밖의 요청은 로더가 버림)"""
+        lo, hi = max(0, self.idx - 3), min(len(self.items), self.idx + PREFETCH + 3)
+        self._window = frozenset(it.key for it in self.items[lo:hi])
+
+    def _wanted(self, key):
+        return key in self._window
+
     def prefetch(self):
         for d in list(range(1, PREFETCH + 1)) + [-1, -2]:
             j = self.idx + d
-            if 0 <= j < len(self.items) and (self.items[j].key, False, 0) not in self.cache:
-                self.loader.request(self.items[j], False, 0)
+            if 0 <= j < len(self.items) and (self.items[j].key, 0, 0) not in self.cache:
+                self.loader.request(self.items[j], 0, 0, prio=abs(d) + (0 if d > 0 else 1))
+
+    def _cache_put(self, k, s):
+        self.cache[k] = s
+        self.cache.move_to_end(k)
+        total = sum(v.nbytes for v in self.cache.values())
+        while total > CACHE_BYTES and len(self.cache) > 2:
+            old = self.cache.popitem(last=False)[1]
+            total -= old.nbytes
 
     def on_loaded(self, key, full, page, s, err):
         if s is not None:
-            self.cache[(key, full, page)] = s
-            self.cache.move_to_end((key, full, page))
-            while len(self.cache) > CACHE_SIZE:
-                self.cache.popitem(last=False)
+            self._cache_put((key, full, page), s)
+            if s.exif is not None:
+                self.exif_cache[key] = s.exif
         if not self.items or self.idx < 0:
             return
         cur = self.items[self.idx]
         small = s is not None and s.info.get("small_preview") and self.raw_auto_hq
         # 내장 미리보기가 작은 RAW → 다음 장은 미리 고화질 준비
         if small and self.idx + 1 < len(self.items) and key == self.items[self.idx + 1].key:
-            self.loader.request(self.items[self.idx + 1], 1, 0)
+            self.loader.request(self.items[self.idx + 1], 1, 0, prio=2)
         # 지금 보는 RAW 의 미리보기가 작으면 자동으로 고화질(절반 크기 현상)로 교체
         if small and key == cur.key and full == 0 and self.full_mode == 0 and page == self.page:
             self.full_mode = 1
@@ -1247,6 +1408,80 @@ class Viewer(QMainWindow):
             from .webp_dialog import save_visible_region
             save_visible_region(self)
 
+    # ------------------------------------------------------------ 추가 기능
+    def info_dialog(self):
+        if not self.items:
+            return
+        from .features import InfoDialog
+        InfoDialog(self, self.items[self.idx], self.view.current_qimage(), self.cur_shown()).exec()
+
+    def rename_dialog(self):
+        if not self.items or self.source.is_archive or not isinstance(self.source, (F.FolderSource, F.ListSource)):
+            self.toast("폴더의 사진만 이름을 바꿀 수 있습니다")
+            return
+        from .features import RenameDialog
+        targets = list(self.marked.values()) or self.items
+        d = RenameDialog(self, targets)
+        if not d.items:
+            self.toast("이름을 바꿀 수 있는 파일이 없습니다")
+            return
+        if d.exec():
+            cur = self.items[self.idx].name
+            newcur = getattr(d, "renamed", {}).get(cur, cur)
+            self.marked.clear()
+            self.exif_cache.clear()
+            self.open_path(newcur if os.path.exists(newcur) else self.source.path)
+            self.toast(f"{len(getattr(d, 'renamed', {}))}개 이름을 바꿨습니다")
+
+    def copy_marked(self, move=False):
+        if not self.items:
+            return
+        from .features import copy_or_move
+        targets = list(self.marked.values()) or [self.items[self.idx]]
+        if move and any(t.source.is_archive or not t.local_path() for t in targets):
+            QMessageBox.information(self, "이동", "압축파일 안의 이미지는 이동할 수 없습니다 (복사는 가능).")
+            return
+        last = self.settings.value("copy_dir", "")
+        d = QFileDialog.getExistingDirectory(self, f"{len(targets)}장을 {'이동' if move else '복사'}할 폴더", last)
+        if not d:
+            return
+        self.settings.setValue("copy_dir", d)
+        task = Task(copy_or_move, targets, d, move=move)
+        self._copy_task = task
+
+        def done(r):
+            ok, fails = r
+            self.toast(f"{ok}개 파일 {'이동' if move else '복사'} 완료" + (f", 실패 {len(fails)}" if fails else ""), 4000)
+            if fails:
+                QMessageBox.warning(self, "실패", "\n".join(fails[:15]))
+            if move:
+                self.marked.clear()
+                self.refresh_after_delete()
+        task.finished.connect(done)
+        task.progress.connect(lambda a, b: self.toast(f"{'이동' if move else '복사'} 중… {a}/{b}", 60000))
+        task.failed.connect(lambda e: QMessageBox.warning(self, "실패", e))
+        task.start()
+
+    def paste_clipboard(self):
+        from PySide6.QtCore import QBuffer, QIODevice
+        cb = QApplication.clipboard()
+        md = cb.mimeData()
+        if md.hasUrls() and md.urls()[0].isLocalFile():
+            self.open_path(md.urls()[0].toLocalFile())
+            return
+        img = cb.image()
+        if img.isNull():
+            self.toast("클립보드에 이미지가 없습니다")
+            return
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, "PNG")
+        import time
+        name = time.strftime("클립보드_%Y%m%d_%H%M%S.png")
+        src = F.MemorySource("클립보드", {name: bytes(buf.data())})
+        self.set_source(src, src.items(), sort=False)
+        self.go(0)
+
     # ------------------------------------------------------------ 글자 추출 / PDF
     def ocr_current(self):
         if not self.items or not self.view.frames:
@@ -1399,10 +1634,13 @@ class Viewer(QMainWindow):
         except ImportError:
             QMessageBox.warning(self, "삭제", "send2trash 모듈이 필요합니다.")
             return
-        if QMessageBox.question(self, "삭제", f"휴지통으로 보낼까요?\n\n{it.display}") != QMessageBox.Yes:
+        names = it.display + (f"\n{it.pair.display}  (RAW 짝)" if it.pair is not None else "")
+        if QMessageBox.question(self, "삭제", f"휴지통으로 보낼까요?\n\n{names}") != QMessageBox.Yes:
             return
         try:
             send2trash(it.name)
+            if it.pair is not None and os.path.exists(it.pair.name):
+                send2trash(it.pair.name)
         except Exception as e:
             QMessageBox.warning(self, "삭제 실패", str(e))
             return
@@ -1464,13 +1702,14 @@ class Viewer(QMainWindow):
             return
         lines = []
         for it in self.items[self.idx:self.idx + self.span]:
-            if it.key not in self.exif_cache:
-                self.exif_cache[it.key] = F.read_exif(it)
-            lines.append(("★ " if it.key in self.marked else "") + it.display)
+            name = ("★ " if it.key in self.marked else "") + it.display
+            if it.pair is not None:
+                name += f"   (+{it.pair.ext[1:].upper()})"
+            lines.append(name)
             if it.tag:
                 lines.append(it.tag)
             if self.span == 1:
-                lines += self.exif_cache[it.key]
+                lines += self.exif_cache.get(it.key, [])   # 촬영 정보는 디코딩 스레드에서 읽어 둠
         self.view.overlay = lines
         self.view.update()
 
@@ -1525,6 +1764,9 @@ class Viewer(QMainWindow):
         self.view.update()
 
     def closeEvent(self, e):
+        self._remember_pos()
+        import json
+        self.settings.setValue("resume", json.dumps(dict(list(self.resume.items())[-500:]), ensure_ascii=False))
         self.save_settings()
         try:
             from . import webp_core

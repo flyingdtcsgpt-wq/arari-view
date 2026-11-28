@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QListView, QListWidget, QListWidgetItem
 
-from .formats import decode_small
+from .formats import decode_small, thumb_cache_key
 from .qtutil import pil_to_qimage
 
 THUMB = 180
@@ -23,8 +23,43 @@ class _ThumbWorker(QObject):
         self.gen = 0
         self.items = []
         self.done = set()
+        from PySide6.QtCore import QStandardPaths
+        base = QStandardPaths.writableLocation(QStandardPaths.CacheLocation)
+        self.cache_dir = os.path.join(base, "thumbs") if base else None
         for _ in range(n_threads or max(2, min(6, os.cpu_count() or 2))):
             threading.Thread(target=self._run, daemon=True).start()
+
+    # 썸네일 디스크 캐시 (RAW·큰 사진 폴더를 다시 열 때 즉시 표시)
+    def _path(self, item):
+        if not self.cache_dir:
+            return None
+        k = thumb_cache_key(item)
+        return os.path.join(self.cache_dir, k[:2], k + ".jpg") if k else None
+
+    def _cached(self, item):
+        p = self._path(item)
+        if p and os.path.exists(p):
+            from PySide6.QtGui import QImage
+            img = QImage(p)
+            return None if img.isNull() else img
+        return None
+
+    def _store(self, item, im):
+        p = self._path(item)
+        if not p:
+            return
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if im.mode == "RGBA":
+                from PIL import Image
+                bg = Image.new("RGB", im.size, (40, 40, 40))
+                bg.paste(im, mask=im.getchannel("A"))
+                im = bg
+            tmp = p + ".tmp"
+            im.convert("RGB").save(tmp, "JPEG", quality=85)
+            os.replace(tmp, p)
+        except Exception:
+            pass
 
     def reset(self, items):
         with self.cv:
@@ -51,11 +86,14 @@ class _ThumbWorker(QObject):
                     continue
                 self.done.add(i)
                 gen, item = self.gen, self.items[i]
-            try:
-                im, _ = decode_small(item, THUMB)
-                img = pil_to_qimage(im)
-            except Exception:
-                img = None
+            img = self._cached(item)
+            if img is None:
+                try:
+                    im, _ = decode_small(item, THUMB)
+                    img = pil_to_qimage(im)
+                    self._store(item, im)
+                except Exception:
+                    img = None
             self.ready.emit(gen, i, img)
 
 

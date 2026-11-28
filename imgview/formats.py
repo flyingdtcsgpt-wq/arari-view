@@ -107,6 +107,7 @@ class Item:
     size: int = 0
     tag: str = ""       # 중복 그룹 표시 등
     mtime: float = 0.0
+    pair: "Item" = None  # RAW+JPG 동시 촬영의 짝 (RAW 파일)
 
     @property
     def display(self) -> str:
@@ -386,8 +387,9 @@ def _norm(im: Image.Image) -> Image.Image:
     return im.convert("RGBA" if has_alpha else "RGB")
 
 
-def decode(item: Item, full_raw=0, page=0, max_frames=3000) -> Decoded:
-    """full_raw: RAW 처리 단계 0/1/2 (True 는 2 로 취급)"""
+def decode(item: Item, full_raw=0, page=0, max_frames=3000, fast=False) -> Decoded:
+    """full_raw: RAW 처리 단계 0/1/2 (True 는 2 로 취급)
+    fast: 뷰어 전용. 아주 큰 JPEG 은 화면 크기로 먼저 빠르게 디코딩 (info["small_preview"])"""
     e = item.ext
     if e in RAW_EXT:
         return _decode_raw(item, 2 if full_raw is True else full_raw)
@@ -397,7 +399,7 @@ def decode(item: Item, full_raw=0, page=0, max_frames=3000) -> Decoded:
         return _decode_psd(item)
     if e in SVG_EXT:
         return _decode_svg(item)
-    return _decode_pil(item, page, max_frames)
+    return _decode_pil(item, page, max_frames, fast and not full_raw)
 
 
 def _decode_raw(item, level):
@@ -485,10 +487,28 @@ def _decode_svg(item):
     return Decoded([im.copy()], orig_size=(s.width(), s.height()))
 
 
-def _decode_pil(item, page, max_frames):
+FAST_JPEG_PX = 16_000_000     # 이보다 큰 JPEG 은 먼저 축소 디코딩 (2400만 화소 카메라 JPG 등)
+FAST_JPEG_LONG = 3000
+
+
+def _decode_pil(item, page, max_frames, fast=False):
     im = Image.open(item.open())
     n = getattr(im, "n_frames", 1)
+    if im.format == "MPO":
+        n = 1       # 카메라 JPG 의 내장 미리보기(MPF)는 페이지가 아님
     exif = im.info.get("exif")
+    if fast and n == 1 and im.format in ("JPEG", "MPO") and im.size[0] * im.size[1] > FAST_JPEG_PX:
+        w, h = im.size
+        k = FAST_JPEG_LONG / max(w, h)
+        im.draft("RGB", (int(w * k), int(h * k)))     # 1/2·1/4 크기로 바로 디코딩 (매우 빠름)
+        if im.size != (w, h):
+            try:
+                swap = im.getexif().get(0x0112, 1) in (5, 6, 7, 8)
+            except Exception:
+                swap = False
+            im = ImageOps.exif_transpose(im)
+            return Decoded([_norm(im)], orig_size=(h, w) if swap else (w, h), exif=exif,
+                           info={"small_preview": True})
     if n > 1 and item.ext in ANIM_EXT:
         frames, durs = [], []
         for i, fr in enumerate(ImageSequence.Iterator(im)):
@@ -603,3 +623,101 @@ def human_size(n):
         if n < 1024 or u == "GB":
             return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
         n /= 1024
+
+
+# ======================================================================= 메모리 이미지 (클립보드 등)
+class MemorySource(Source):
+    def __init__(self, title, blobs: dict):
+        self.path = "::mem::" + title
+        self.title = title
+        self.blobs = blobs
+
+    def items(self):
+        return [Item(self, n, len(b)) for n, b in self.blobs.items()]
+
+    def read(self, item):
+        return self.blobs[item.name]
+
+
+# ======================================================================= RAW+JPG 짝
+PAIR_VIEW_EXT = {".jpg", ".jpeg", ".heic", ".heif", ".hif"}
+
+
+def pair_raw_jpg(items):
+    """같은 폴더·같은 이름의 RAW 와 JPG(HEIF) → JPG 하나로 묶고 item.pair 에 RAW"""
+    by = {}
+    for it in items:
+        if it.source.is_archive:
+            continue
+        by.setdefault(os.path.splitext(it.name)[0].lower(), []).append(it)
+    drop = set()
+    for group in by.values():
+        if len(group) < 2:
+            continue
+        raws = [g for g in group if g.ext in RAW_EXT]
+        views = [g for g in group if g.ext in PAIR_VIEW_EXT]
+        if raws and views:
+            views[0].pair = raws[0]
+            drop.add(id(raws[0]))
+    return [it for it in items if id(it) not in drop]
+
+
+def exif_datetime(item):
+    """촬영 날짜 (EXIF), 없으면 파일 수정 시간"""
+    import datetime
+    if exifread is not None and item.ext not in DOC_EXT | SVG_EXT:
+        try:
+            src = item.open()
+            f = open(src, "rb") if isinstance(src, str) else src
+            with f:
+                tags = exifread.process_file(f, details=False, stop_tag="DateTimeOriginal")
+            v = str(tags.get("EXIF DateTimeOriginal") or tags.get("Image DateTime") or "")
+            if v.strip():
+                return datetime.datetime.strptime(v.strip()[:19], "%Y:%m:%d %H:%M:%S")
+        except Exception:
+            pass
+    return datetime.datetime.fromtimestamp(item.mtime or 0)
+
+
+def exif_all(item):
+    """자세한 정보 창용 전체 태그 [(이름, 값)] 과 GPS (위도, 경도)"""
+    if exifread is None:
+        return [], None
+    try:
+        src = item.open()
+        f = open(src, "rb") if isinstance(src, str) else src
+        with f:
+            tags = exifread.process_file(f, details=False)
+    except Exception:
+        return [], None
+    rows = [(k, str(v)[:200]) for k, v in sorted(tags.items())
+            if k not in ("JPEGThumbnail", "TIFFThumbnail") and not k.startswith("Thumbnail")]
+    gps = None
+    try:
+        def deg(v):
+            d, m, s_ = [float(x.num) / float(x.den or 1) for x in v.values]
+            return d + m / 60 + s_ / 3600
+        lat, lon = deg(tags["GPS GPSLatitude"]), deg(tags["GPS GPSLongitude"])
+        if str(tags.get("GPS GPSLatitudeRef", "N")).startswith("S"):
+            lat = -lat
+        if str(tags.get("GPS GPSLongitudeRef", "E")).startswith("W"):
+            lon = -lon
+        gps = (lat, lon)
+    except Exception:
+        pass
+    return rows, gps
+
+
+def thumb_cache_key(item):
+    import hashlib
+    if item.source.is_archive:
+        try:
+            st = os.stat(item.source.path)
+            base = f"{item.source.path}|{st.st_mtime}|{item.name}|{item.size}"
+        except OSError:
+            return None
+    elif item.local_path():
+        base = f"{item.name}|{item.size}|{item.mtime}"
+    else:
+        return None
+    return hashlib.sha1(base.encode("utf-8", "replace")).hexdigest()
