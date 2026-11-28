@@ -39,12 +39,12 @@ RAW는 파일 안의 미리보기 JPEG을 바로 띄워서 JPG만큼 빠릅니�
 
 ## 설치
 **Windows**: `ArariView-Setup.exe` 실행 → 설치 중 "탐색기 우클릭 메뉴" 체크
-**macOS**: `ArariView-mac-*.dmg` 열고 Applications로 끌기. 처음 실행 때 "확인되지 않은 개발자" 경고가 나오면 앱을 **우클릭 → 열기**.
+**macOS** (Apple Silicon M1 이상): `ArariView-mac-apple-silicon.dmg` 열고 Applications로 끌기. 처음 실행 때 "확인되지 않은 개발자" 경고가 나오면 앱을 **우클릭 → 열기**.
 
 ### 직접 빌드
 - Windows: Python 3.11+ 설치 후 `build_windows.bat` (Inno Setup 6이 있으면 설치 파일까지)
 - macOS: `./build_mac.sh` → `dist/ArariView.dmg`
-- GitHub에 올리면 `.github/workflows/build.yml`이 Windows 설치 파일과 Mac DMG(Apple Silicon·Intel)를 자동으로 만듭니다. `v1.0.0` 태그를 푸시하면 Releases에 게시.
+- GitHub에 올리면 `.github/workflows/build.yml`이 Windows 설치 파일과 Mac DMG(Apple Silicon)를 자동으로 만듭니다. `v1.0.0` 태그를 푸시하면 Releases에 게시.
 
 ### 소스로 바로 실행
 ```
