@@ -28,6 +28,7 @@ jobs:
           Invoke-WebRequest $env:SAMPLE_RAW -OutFile sample.NEF
           $p = Start-Process -FilePath dist\ArariView\ArariView.exe -ArgumentList '--selftest','selftest-windows.txt','sample.NEF' -Wait -PassThru
           Get-Content selftest-windows.txt -Encoding utf8
+          Get-Content selftest-windows.txt -Encoding utf8 | Select-String '^\[(OK|WARN|FAIL)\]|^결과' | ForEach-Object { Write-Output "::notice title=selftest-windows::$($_.Line)" }
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
       - name: 설치 파일 만들기
         run: |
@@ -59,7 +60,11 @@ jobs:
       - name: 자체 점검 (만든 앱 실행)
         run: |
           curl -sSL -o sample.NEF "$SAMPLE_RAW"
+          set +e
           dist/ArariView.app/Contents/MacOS/ArariView --selftest selftest-mac-${{ matrix.arch }}.txt sample.NEF
+          rc=$?
+          grep -E '^\[(OK|WARN|FAIL)\]|^결과' selftest-mac-${{ matrix.arch }}.txt | while IFS= read -r l; do echo "::notice title=selftest-mac-${{ matrix.arch }}::$l"; done
+          exit $rc
       - run: mv dist/ArariView.dmg dist/ArariView-mac-${{ matrix.arch }}.dmg
       - uses: actions/upload-artifact@v4
         if: always()
