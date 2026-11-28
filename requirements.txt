@@ -1,0 +1,13 @@
+PySide6-Essentials>=6.6
+Pillow>=10.0
+numpy>=1.26
+rawpy>=0.21
+pillow-heif>=0.16
+pymupdf>=1.24
+psd-tools>=1.9
+ExifRead>=3.0
+Send2Trash>=1.8
+rarfile>=4.1
+py7zr>=0.20
+pyoxipng>=9.0
+imagequant>=1.1
