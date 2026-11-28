@@ -27,6 +27,8 @@ Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; Flag
 Name: "contextmenu"; Description: "탐색기 우클릭 메뉴에 'MoaView 로 보기' 추가 (이미지·RAW·압축파일·폴더)"
 
 [Files]
+Source: "..\LICENSE"; DestDir: "{app}"
+Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"
 Source: "..\dist\MoaView\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]

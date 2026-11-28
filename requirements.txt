@@ -11,3 +11,14 @@ rarfile>=4.1
 py7zr>=0.20
 pyoxipng>=9.0
 imagequant>=1.1
+fonttools>=4.40
+pytesseract>=0.3
+# 글자 인식 - OS 내장 엔진 연결 (각 OS 에서만 설치됨)
+winrt-runtime>=2.0; sys_platform == "win32"
+winrt-Windows.Foundation>=2.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=2.0; sys_platform == "win32"
+winrt-Windows.Globalization>=2.0; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=2.0; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=2.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=2.0; sys_platform == "win32"
+pyobjc-framework-Vision>=10.0; sys_platform == "darwin"

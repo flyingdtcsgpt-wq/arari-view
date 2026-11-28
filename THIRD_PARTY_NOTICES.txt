@@ -1,0 +1,30 @@
+MoaView 에 포함된 외부 구성 요소와 라이선스
+
+MoaView 자체는 GNU AGPLv3 로 배포합니다 (LICENSE). PyMuPDF(AGPLv3)를 포함하기 때문입니다.
+상업용 비공개 배포를 하려면 PyMuPDF·libimagequant 를 교체하거나 상용 라이선스를 받아야 합니다.
+
+[프로그램 라이브러리]
+- Qt / PySide6 ............ LGPLv3        https://www.qt.io/licensing
+- PyMuPDF / MuPDF ......... AGPLv3        https://artifex.com/licensing
+- Pillow .................. MIT-CMU
+- numpy ................... BSD-3-Clause
+- rawpy ................... MIT; LibRaw: LGPL-2.1 또는 CDDL-1.0
+- pillow-heif ............. BSD-3-Clause; libheif·libde265: LGPL, x265: GPLv2
+- psd-tools ............... MIT
+- ExifRead ................ BSD-3-Clause
+- Send2Trash .............. BSD-3-Clause
+- rarfile ................. ISC
+- py7zr ................... LGPL-2.1-or-later
+- pyoxipng ................ MIT
+- imagequant / libimagequant  BSD-3-Clause / GPLv3
+- fontTools ............... MIT
+- pytesseract ............. Apache-2.0
+- pywinrt (Windows) ....... MIT
+- PyObjC (macOS) .......... MIT
+- webp_core.py ............ https://github.com/flyingdtcsgpt-wq/webp-converter
+
+[글꼴] - 모두 SIL Open Font License 1.1 (앱 번들·배포 허용, 글꼴만 단독 판매 금지)
+- Pretendard (프리텐다드) ........ assets/fonts/LICENSE-Pretendard.txt
+- Noto Sans KR / Noto Serif KR ... assets/fonts/LICENSE-Noto.txt
+- 나눔고딕 / 나눔명조 / 나눔스퀘어 네오 (NAVER) ... assets/fonts/LICENSE-Nanum.txt
+- Droid Sans Fallback (PyMuPDF 내장) Apache-2.0

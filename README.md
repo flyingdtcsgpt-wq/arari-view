@@ -24,6 +24,12 @@ RAW는 파일 안의 미리보기 JPEG을 바로 띄워서 JPG만큼 빠릅니�
 - **WebP·PNG 최적화**(`Ctrl+E`): [webp-converter](https://github.com/flyingdtcsgpt-wq/webp-converter) 엔진 그대로 — 스마트 최적화(SSIM), 비율 자르기, 메타데이터 선택. RAW·PSD·PDF·압축파일 속 이미지도 변환
 - **보이는 영역만 저장**(`Ctrl+Shift+E`): 확대·이동한 화면 그대로 잘라서 WebP로
 - **움짤 만들기**(`Ctrl+A`): 여러 장 → GIF/WebP/APNG, 속도·크기·왕복 재생, 움짤 다른 형식으로 저장(`Ctrl+S`)
+- **글자 추출**(`Ctrl+T`): 사진·스캔·PDF에서 글자 뽑기 (Windows·Mac 내장 글자 인식, 한국어). 확대 중이면 보이는 영역만
+- **PDF 편집**(`Ctrl+P`): 글자 추가·기존 글자 수정, 이미지(사진·서명·도장) 넣기, 지우기, 형광펜, 영역 글자 인식,
+  페이지 회전·삭제·순서 바꾸기(끌기)·빈 페이지·이미지 페이지·PDF 합치기·선택 페이지 추출·이미지로 내보내기,
+  스캔 PDF 에 글자 인식층 넣기(검색·복사 가능), 실행 취소
+- **이미지들로 PDF 만들기**(`Ctrl+Shift+P`): 이미지 크기 그대로 또는 A4 맞춤
+- 글꼴 포함: 프리텐다드(화면 글꼴), 본고딕·본명조, 나눔고딕·나눔명조·나눔스퀘어 네오 (모두 OFL)
 - 탐색기 우클릭 메뉴 "MoaView 로 보기", macOS Finder "다음으로 열기"
 - 모든 단축키: `F1`, 전체 메뉴: 우클릭
 
@@ -42,5 +48,7 @@ pip install -r requirements.txt
 python moaview.py [파일·폴더·압축파일]
 ```
 
-## 라이선스 참고
-`imagequant`(PNG 색상 줄이기)에 포함된 libimagequant는 GPLv3입니다. 비공개 상용 배포라면 requirements에서 빼면 됩니다(자동으로 Pillow 양자화로 대체). py7zr은 LGPL, PyInstaller로 만든 실행 파일 배포에는 제한이 없습니다.
+## 라이선스
+MoaView 는 **AGPLv3** 입니다 (PDF 엔진 PyMuPDF 가 AGPLv3). 개인·회사 내부에서 쓰는 것은 자유롭고,
+남에게 배포할 때는 소스를 함께 공개해야 합니다. 비공개 상용판은 PyMuPDF·libimagequant 교체(또는 상용 라이선스)가 필요합니다.
+자세한 목록: `THIRD_PARTY_NOTICES.txt`

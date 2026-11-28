@@ -1,7 +1,7 @@
 # PyInstaller 설정 - Windows / macOS 공용
 #   pyinstaller moaview.spec --noconfirm
 import sys
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 sys.path.insert(0, ".")
 from imgview.formats import IMAGE_EXT, ARCHIVE_EXT, RAW_EXT
@@ -15,8 +15,14 @@ excludes = ["onnxruntime", "networkx", "pymupdf4llm", "pymupdf_layout", "pymupdf
             "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQml",
             "PySide6.QtQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf"]
 
+hidden = ["pillow_heif", "imgview.shell", "fontTools.subset"]
+if sys.platform == "win32":
+    hidden += collect_submodules("winrt")          # Windows 내장 OCR
+if sys.platform == "darwin":
+    hidden += ["Vision", "Foundation", "objc"]      # macOS 내장 OCR
+
 a = Analysis(["moaview.py"], pathex=["."], binaries=binaries, datas=datas,
-             hiddenimports=["pillow_heif", "imgview.shell"], excludes=excludes)
+             hiddenimports=hidden, excludes=excludes)
 # 불필요한 대용량 파일 제거 (PyMuPDF AI 레이아웃 모델, 개발용 헤더, Qt 번역 등)
 _DROP = ("pymupdf/layout", "pymupdf\\layout", "mupdf-devel", "Qt/translations", "Qt\\translations",
          "QtWebEngine", "Qt6Pdf", "Qt6Quick", "Qt6Qml")

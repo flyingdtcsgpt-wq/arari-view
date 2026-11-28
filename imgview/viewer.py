@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDia
 
 from . import formats as F
 from .dialogs import BatchDialog, DupesDialog, GifDialog
-from .qtutil import pil_to_qimage, qimage_to_pil
+from .qtutil import Task, pil_to_qimage, qimage_to_pil
 from .thumbs import ThumbGrid
 
 APP = "MoaView"
@@ -458,6 +458,9 @@ HELP = """■ 넘기기
   M : 표시(★)     Ctrl+Shift+M : 표시 모두 해제
   Ctrl+S : 다른 이름으로 저장 (움짤은 움짤 그대로 / 원본 추출)
   Ctrl+B : 일괄 변환 (JPG 등, 최대 가로/세로 지정)
+  Ctrl+T : 글자 추출 (OCR) - 확대 중이면 보이는 영역만
+  Ctrl+P : PDF 편집 (글자 추가·수정, 이미지 넣기, 지우기, 형광펜, 페이지 정리, 글자 인식층)
+  Ctrl+Shift+P : 이미지들로 PDF 만들기
   Ctrl+E : WebP·PNG 최적화 변환 (스마트 최적화, 자르기, 크기)
   Ctrl+Shift+E : 지금 보이는 영역(확대·이동 상태)만 잘라 WebP 로 저장
   Ctrl+A : 움짤 만들기 (GIF / WebP / APNG)
@@ -559,6 +562,9 @@ class Viewer(QMainWindow):
         act("Ctrl+A", self.gif_dialog)
         act("Ctrl+D", self.dupes_dialog)
         act("Ctrl+E", self.webp_dialog)
+        act("Ctrl+T", self.ocr_current)
+        act("Ctrl+P", self.pdf_edit)
+        act("Ctrl+Shift+P", self.images_to_pdf)
         act("Ctrl+Shift+E", self.save_visible)
         act("Ctrl+G", self.goto_dialog)
         act("Ctrl+C", self.copy_current)
@@ -692,6 +698,12 @@ class Viewer(QMainWindow):
 
         add(m, "다른 이름으로 저장…", self.save_as, "Ctrl+S")
         add(m, "일괄 변환 (JPG 등)…", self.batch_dialog, "Ctrl+B")
+        add(m, "글자 추출 (OCR)…", self.ocr_current, "Ctrl+T")
+        pm = m.addMenu("PDF")
+        cur_doc = bool(self.items) and self.items[self.idx].ext in F.DOC_EXT
+        add(pm, "이 PDF 편집…" if cur_doc else "PDF 편집기 열기…", self.pdf_edit, "Ctrl+P")
+        add(pm, "이미지들로 PDF 만들기…", self.images_to_pdf, "Ctrl+Shift+P")
+        m.addSeparator()
         add(m, "WebP·PNG 최적화 변환…", self.webp_dialog, "Ctrl+E")
         add(m, "보이는 영역만 WebP 로 저장…", self.save_visible, "Ctrl+Shift+E")
         add(m, "움짤 만들기…", self.gif_dialog, "Ctrl+A")
@@ -1234,6 +1246,124 @@ class Viewer(QMainWindow):
         if self.items and self.view.frames:
             from .webp_dialog import save_visible_region
             save_visible_region(self)
+
+    # ------------------------------------------------------------ 글자 추출 / PDF
+    def ocr_current(self):
+        if not self.items or not self.view.frames:
+            return
+        from . import ocr
+        from .pdf_editor import TextResultDialog
+        it = self.items[self.idx]
+        page = self.page
+        q = self.view.current_qimage()
+        # 확대해서 일부만 보고 있으면 보이는 영역만 인식
+        region = None
+        v = self.view
+        if not v.auto and v.rotation == 0 and not (v.flip_h or v.flip_v):
+            s_ = v.cur_scale()
+            W, H = q.width() * s_, q.height() * s_
+            left = v.width() / 2 + v.offset.x() - W / 2
+            top = v.height() / 2 + v.offset.y() - H / 2
+            x0, y0 = max(0, -left / s_), max(0, -top / s_)
+            x1, y1 = min(q.width(), (v.width() - left) / s_), min(q.height(), (v.height() - top) / s_)
+            if x1 - x0 < q.width() * 0.98 or y1 - y0 < q.height() * 0.98:
+                region = (int(x0), int(y0), int(x1), int(y1))
+        img = qimage_to_pil(q)
+        if v.rotation or v.flip_h or v.flip_v:
+            t = QTransform().rotate(v.rotation).scale(-1 if v.flip_h else 1, -1 if v.flip_v else 1)
+            img = qimage_to_pil(q.transformed(t))
+
+        def job(progress=None, cancel=None):
+            # PDF 는 글자층이 있으면 그대로 읽음 (정확)
+            if it.ext in F.DOC_EXT and region is None:
+                from .pdf_tools import fitz
+                lp = it.local_path()
+                ft = "pdf" if it.ext == ".ai" else it.ext[1:]
+                doc = fitz.open(lp, filetype=ft) if lp else fitz.open(stream=it.read(), filetype=ft)
+                try:
+                    t = doc[page].get_text("text", sort=True).strip()
+                finally:
+                    doc.close()
+                if t:
+                    return t, "PDF 글자층"
+            im = img.crop(region) if region else img
+            return ocr.lines_to_text(ocr.recognize(im)), ocr.engine_name() or ""
+
+        task = Task(job)
+        self._ocr_task = task
+
+        def done(r):
+            self._clear_toast()
+            text, eng = r
+            title = f"글자 추출 — {it.display}" + (" (보이는 영역)" if region else "") + (f"  [{eng}]" if eng else "")
+            TextResultDialog(self, title, text or "(글자를 찾지 못했습니다)",
+                             os.path.splitext(it.display)[0] + ".txt").exec()
+        task.finished.connect(done)
+        task.failed.connect(lambda e: (self._clear_toast(), QMessageBox.warning(self, "글자 추출", e)))
+        self.toast("글자 인식 중…", 120000)
+        task.start()
+
+    def pdf_edit(self):
+        from .pdf_editor import PdfEditor
+        it = self.items[self.idx] if self.items else None
+        try:
+            if it and it.ext in F.DOC_EXT:
+                lp = it.local_path() if not it.source.is_archive else None
+                w = PdfEditor(lp, None if lp else it.read(), it.display, page=self.page, parent=self)
+            else:
+                w = PdfEditor(parent=self)
+        except Exception as e:
+            QMessageBox.warning(self, "PDF 편집", f"{type(e).__name__}: {e}")
+            return
+        w.setWindowFlag(Qt.Window, True)
+        w.saved.connect(self._pdf_saved)
+        w.show()
+
+    def _pdf_saved(self, path):
+        if self.items and any(os.path.normcase(i.name) == os.path.normcase(path) for i in self.items):
+            for k in [k for k in self.cache if os.path.normcase(str(k[0][1])) == os.path.normcase(path)]:
+                del self.cache[k]
+            self.show_current(keep_view=True)
+        elif self.source and not self.source.is_archive and \
+                os.path.normcase(os.path.dirname(path)) == os.path.normcase(self.source.path):
+            self.reload()
+
+    def images_to_pdf(self):
+        if not self.items:
+            return
+        from .dialogs import _TargetChooser
+        from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QFormLayout
+        d = QDialog(self)
+        d.setWindowTitle("이미지들로 PDF 만들기")
+        f = QFormLayout(d)
+        tc = _TargetChooser(self.items, list(self.marked.values()), self.idx)
+        (tc.r_mark if self.marked else tc.r_all).setChecked(True)
+        f.addRow("대상", tc)
+        a4 = QCheckBox("A4 용지에 맞춤 (끄면 이미지 크기 그대로 한 장씩)")
+        f.addRow("", a4)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        if d.exec() != QDialog.Accepted:
+            return
+        items = [i for i in tc.selected() if i.ext not in F.DOC_EXT]
+        if not items:
+            return
+        base = self.source.title if self.source else "images"
+        out, _ = QFileDialog.getSaveFileName(self, "PDF 저장",
+                                             os.path.join(os.path.dirname(self._default_out_dir("x")),
+                                                          os.path.splitext(base)[0] + ".pdf"), "PDF (*.pdf)")
+        if not out:
+            return
+        from . import pdf_tools
+        getters = [lambda it=it: F.decode(it, full_raw=1, max_frames=1).images[0] for it in items]
+        task = Task(pdf_tools.images_to_pdf, getters, out, fit_a4=a4.isChecked())
+        self._pdf_task = task
+        task.progress.connect(lambda a, b: self.toast(f"PDF 만드는 중… {a}/{b}", 60000))
+        task.finished.connect(lambda p: p and self.toast(f"저장: {os.path.basename(p)} ({len(items)}쪽)", 4000))
+        task.failed.connect(lambda e: QMessageBox.warning(self, "PDF", e))
+        task.start()
 
     def gif_dialog(self):
         if self.items:

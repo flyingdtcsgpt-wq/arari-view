@@ -46,6 +46,15 @@ def main():
     app = App(sys.argv)
     app.setApplicationName("MoaView")
     app.setOrganizationName("MoaView")
+    # 화면 글꼴: 프리텐다드 (앱에 포함, OFL)
+    from PySide6.QtGui import QFont, QFontDatabase
+    fid = QFontDatabase.addApplicationFont(resource(os.path.join("fonts", "Pretendard-Regular.otf")))
+    QFontDatabase.addApplicationFont(resource(os.path.join("fonts", "Pretendard-Bold.otf")))
+    fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+    if fams:
+        f = QFont(fams[0])
+        f.setPointSizeF(app.font().pointSizeF())
+        app.setFont(f)
     if os.path.exists(resource("icon.png")):
         app.setWindowIcon(QIcon(resource("icon.png")))
     from imgview.viewer import Viewer
