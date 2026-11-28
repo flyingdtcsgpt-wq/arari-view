@@ -38,6 +38,9 @@ def resource(name):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-psn_")]   # macOS 가 붙이는 인자 제거
+    if args and args[0] == "--selftest":
+        from imgview.selftest import run
+        sys.exit(run(args[1] if len(args) > 1 else "selftest.txt", args[2:]))
     if args and args[0] in ("--register", "--unregister"):
         from imgview import shell
         (shell.register if args[0] == "--register" else shell.unregister)()

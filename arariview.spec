@@ -15,7 +15,7 @@ excludes = ["onnxruntime", "networkx", "pymupdf4llm", "pymupdf_layout", "pymupdf
             "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQml",
             "PySide6.QtQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf"]
 
-hidden = ["pillow_heif", "imgview.shell", "fontTools.subset"]
+hidden = ["pillow_heif", "imgview.shell", "imgview.selftest", "fontTools.subset", "pytesseract"]
 if sys.platform == "win32":
     hidden += collect_submodules("winrt")          # Windows 내장 OCR
 if sys.platform == "darwin":

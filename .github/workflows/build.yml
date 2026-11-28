@@ -1,11 +1,15 @@
-# GitHub 에 올리면 Windows 설치 파일과 macOS DMG 를 자동으로 만들어 줍니다.
-#  - Actions 탭 → 실행 결과의 Artifacts 에서 내려받기
-#  - v1.0.0 처럼 태그를 푸시하면 Releases 에 자동 게시
+# Windows 설치 파일과 macOS DMG 를 자동으로 만들고, 만든 실행 파일로 자체 점검(--selftest)까지 합니다.
+#  - main 에 올릴 때마다 실행 → Actions 탭의 실행 결과 아래 Artifacts 에서 내려받기
+#  - v1.0.0 처럼 태그를 올리면 Releases 에 자동 게시
 name: build
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+
+env:
+  SAMPLE_RAW: https://raw.githubusercontent.com/letmaik/rawpy/main/test/iss030e122639.NEF
 
 jobs:
   windows:
@@ -13,16 +17,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -r requirements.txt pyinstaller
-      - run: pyinstaller arariview.spec --noconfirm --clean
-      - run: choco install innosetup -y --no-progress
-      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\windows.iss'
+        with: { python-version: "3.12", cache: pip }
+      - name: 패키지 설치
+        run: pip install -r requirements.txt pyinstaller
+      - name: 실행 파일 만들기
+        run: pyinstaller arariview.spec --noconfirm --clean
+      - name: 자체 점검 (만든 exe 실행)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:SAMPLE_RAW -OutFile sample.NEF
+          $p = Start-Process -FilePath dist\ArariView\ArariView.exe -ArgumentList '--selftest','selftest-windows.txt','sample.NEF' -Wait -PassThru
+          Get-Content selftest-windows.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
+      - name: 설치 파일 만들기
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\windows.iss
       - uses: actions/upload-artifact@v4
-        with: { name: ArariView-Windows, path: dist/ArariView-Setup.exe }
+        if: always()
+        with:
+          name: ArariView-Windows
+          path: |
+            dist/ArariView-Setup.exe
+            selftest-windows.txt
+          if-no-files-found: ignore
 
   macos:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: macos-14, arch: apple-silicon }
@@ -31,11 +53,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: ./build_mac.sh
+        with: { python-version: "3.12", cache: pip }
+      - name: 실행 파일·DMG 만들기
+        run: ./build_mac.sh
+      - name: 자체 점검 (만든 앱 실행)
+        run: |
+          curl -sSL -o sample.NEF "$SAMPLE_RAW"
+          dist/ArariView.app/Contents/MacOS/ArariView --selftest selftest-mac-${{ matrix.arch }}.txt sample.NEF
       - run: mv dist/ArariView.dmg dist/ArariView-mac-${{ matrix.arch }}.dmg
       - uses: actions/upload-artifact@v4
-        with: { name: ArariView-mac-${{ matrix.arch }}, path: dist/ArariView-mac-*.dmg }
+        if: always()
+        with:
+          name: ArariView-mac-${{ matrix.arch }}
+          path: |
+            dist/ArariView-mac-*.dmg
+            selftest-mac-*.txt
+          if-no-files-found: ignore
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -46,4 +79,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
-        with: { files: out/* }
+        with: { files: "out/*.exe\nout/*.dmg" }
