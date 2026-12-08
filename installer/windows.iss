@@ -1,4 +1,4 @@
-; ArariView 설치 파일 (Inno Setup 6)
+﻿; ArariView 설치 파일 (Inno Setup 6)
 #define AppName "ArariView"
 #define AppVersion "1.0.0"
 
