@@ -87,4 +87,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
-        with: { files: "out/*.exe\nout/*.dmg" }
+        with:
+          fail_on_unmatched_files: true   # 설치 파일을 못 찾으면 실패로 표시
+          files: |
+            out/**/*.exe
+            out/**/*.dmg
